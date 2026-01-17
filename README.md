@@ -1,179 +1,149 @@
-# Сервис прогнозирования задержек авиарейсов
+# ✈️ Flight Delay Prediction Service
 
-## Бизнес-задача и ценность
+A production-ready ML system that predicts flight delays and cancellations for US domestic flights using real-time weather data. Built with a modern MLOps stack featuring async processing, automated ETL pipelines, and comprehensive monitoring.
 
-Предсказание степени задержки или отмены авиарейса на основе параметров рейса и погодных условий. Позволяет пассажирам выбирать рейсы с минимальным риском, а авиакомпаниям — проактивно управлять расписанием.
+![Python](https://img.shields.io/badge/Python-3.11-blue)
+![LightGBM](https://img.shields.io/badge/LightGBM-4.3-green)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.109-teal)
+![Docker](https://img.shields.io/badge/Docker-Compose-blue)
 
-### Решение
-Сервис предсказывает вероятность и степень задержки рейса по 5 классам:
-- **On Time** — вовремя или задержка до 30 мин (85% рейсов)
-- **Moderate** — задержка 30-60 мин (6%)
-- **Significant** — задержка 60-120 мин (4%)
-- **Major** — задержка более 2 часов (3%)
-- **Cancelled** — отмена рейса (1.4%)
+## 🎯 Problem & Solution
 
-### Ценность для бизнеса
-| Пользователь | Польза |
-|--------------|--------|
-| Пассажир | Выбор рейса с минимальным риском задержки при покупке билета |
-| Авиакомпания | Проактивное информирование пассажиров, оптимизация расписания |
-| Аэропорт | Планирование загрузки терминалов и персонала |
-| Страховые компании | Оценка рисков для страхования задержек |
+Flight delays cost airlines billions annually and cause significant passenger frustration. This service predicts the likelihood and severity of delays before departure, enabling:
 
-## Данные
+- **Passengers** — Choose flights with minimal delay risk when booking
+- **Airlines** — Proactive passenger communication and schedule optimization  
+- **Airports** — Better terminal and staff capacity planning
+- **Insurance** — Accurate risk assessment for delay coverage products
 
-### Обучающая выборка
-- **Источник:** US Department of Transportation
-- **Объём:** 7,079,081 рейсов внутренних авиалиний США за 2024 год
-- **Разбиение:** Train (янв-сен) / Val (окт) / Test (ноя-дек)
+### Prediction Classes
 
-### Аэропорты
-Поддерживается 50 крупнейших аэропортов США с координатами для получения погоды:
+| Class | Description | Distribution |
+|-------|-------------|--------------|
+| ✅ On Time | Delay ≤30 min | 85% |
+| ⚠️ Moderate | 30-60 min delay | 6% |
+| 🟠 Significant | 60-120 min delay | 4% |
+| 🔴 Major | >2 hour delay | 3% |
+| ❌ Cancelled | Flight cancelled | 1.4% |
 
-**Крупнейшие хабы (15):** ATL, ORD, DFW, DEN, LAX, JFK, SFO, LAS, SEA, PHX, MIA, CLT, EWR, MCO, BOS
+## 🏗️ Architecture
 
-**Все аэропорты:** ATL, DFW, DEN, ORD, CLT, LAX, PHX, LAS, SEA, LGA, MCO, BOS, DCA, SFO, DTW, EWR, MSP, JFK, IAH, SLC, MIA, PHL, BNA, BWI, SAN, FLL, AUS, MDW, TPA, DAL, STL, HNL, RDU, PDX, HOU, SMF, IAD, SJC, MSY, MCI, IND, PIT, SNA, CMH, SAT, OAK, CVG, CLE, SJU, RSW
+```
+┌─────────────┐     ┌──────────────┐     ┌──────────────┐
+│  Streamlit  │────▶│   FastAPI    │────▶│  PostgreSQL  │
+│     UI      │     │   ML API     │     │              │
+└─────────────┘     └──────┬───────┘     └──────▲───────┘
+                           │                    │
+                           ▼                    │
+                    ┌──────────────┐            │
+                    │    Kafka     │            │
+                    │   (KRaft)    │            │
+                    └──────┬───────┘            │
+                           │                    │
+                           ▼                    │
+                    ┌──────────────┐            │
+                    │  ML Worker   │────────────┘
+                    │  (Consumer)  │
+                    └──────────────┘
 
-### Авиакомпании
-10 крупнейших перевозчиков: AA, DL, UA, WN, AS, B6, NK, F9, G4, HA
+┌──────────────┐     ┌──────────────┐     ┌──────────────┐
+│   Airflow    │────▶│  PostgreSQL  │◀────│   Grafana    │
+│  Scheduler   │     │   (Metrics)  │     │  Dashboards  │
+└──────────────┘     └──────────────┘     └──────────────┘
+```
 
-### Погодные данные
-- **Источник:** Open-Meteo API (бесплатный, без ключа)
-- **Параметры:** температура, влажность, осадки, дождь, снег, код погоды, скорость ветра, порывы ветра
-- **Режим:** исторические данные для обучения, прогноз для инференса
+### Components
 
-### Признаки модели (43 фичи)
+| Service | Technology | Purpose |
+|---------|------------|---------|
+| **ML API** | FastAPI + Uvicorn | REST API for sync/async predictions |
+| **ML Worker** | Python + Kafka Consumer | Async inference processing |
+| **Database** | PostgreSQL 15 | Predictions, weather cache, metrics |
+| **Message Broker** | Apache Kafka (KRaft) | Async request queue |
+| **Scheduler** | Apache Airflow | ETL pipelines and data aggregation |
+| **UI** | Streamlit | Interactive prediction interface |
+| **Monitoring** | Grafana | Real-time dashboards and metrics |
 
-| Группа | Признаки |
-|--------|----------|
-| Временные | month, day_of_month, day_of_week, dep_hour |
-| Периоды дня | is_morning, is_afternoon, is_evening, is_night, is_peak_hour |
-| Календарные | is_weekend, is_holiday_period |
-| Географические | distance, origin_is_hub, dest_is_hub |
-| Дальность | is_short_haul, is_medium_haul, is_long_haul |
-| Погода (origin) | temperature, humidity, precipitation, rain, snowfall, weather_code, wind_speed, wind_gusts |
-| Погода (dest) | temperature, humidity, precipitation, rain, snowfall, weather_code, wind_speed, wind_gusts |
-| Производные | origin_is_severe_weather, dest_is_severe_weather, any_severe_weather, temp_diff, origin_high_wind, dest_high_wind |
-| Категориальные | op_unique_carrier, origin, dest |
+## 📊 Model Details
 
-## Модель
+### Training Data
+- **Source:** US Department of Transportation
+- **Volume:** 7,079,081 domestic flights (2024)
+- **Split:** Train (Jan-Sep) / Validation (Oct) / Test (Nov-Dec)
+- **Weather:** Real-time data from Open-Meteo API (free, no key required)
 
-| Параметр | Значение |
+### Coverage
+- **50 airports** — All major US hubs including ATL, ORD, DFW, DEN, LAX, JFK, SFO, SEA, MIA, BOS
+- **10 carriers** — AA, DL, UA, WN, AS, B6, NK, F9, G4, HA
+
+### Features (43 total)
+
+| Category | Features |
 |----------|----------|
-| Алгоритм | LightGBM (GBDT) |
-| Задача | Multiclass classification (5 классов) |
-| num_leaves | 64 |
-| max_depth | 8 |
-| learning_rate | 0.05 |
-| Балансировка | class_weight='balanced' |
-| Early stopping | 30 rounds |
-| Best iteration | 485 |
+| Temporal | month, day, weekday, hour, time periods (morning/afternoon/evening/night) |
+| Calendar | weekend flag, holiday periods, peak hours |
+| Geographic | distance, origin/destination hub status, haul category |
+| Weather (origin) | temperature, humidity, precipitation, rain, snow, wind speed, gusts |
+| Weather (dest) | temperature, humidity, precipitation, rain, snow, wind speed, gusts |
+| Derived | severe weather flags, temperature differential, high wind indicators |
+| Categorical | carrier, origin airport, destination airport |
 
-### Метрики на тесте (ноябрь-декабрь)
+### Performance Metrics
 
-| Метрика | Значение |
-|---------|----------|
-| Accuracy | 0.70 |
-| F1 Weighted | 0.75 |
-| F1 Macro | 0.24 |
-| Cohen's Kappa | 0.10 |
-| Adjacent Accuracy | 0.89 |
+| Metric | Value |
+|--------|-------|
+| Accuracy | 70% |
+| F1 (Weighted) | 0.75 |
+| F1 (Macro) | 0.24 |
+| Adjacent Accuracy | 89% |
+| Inference Latency | ~400ms |
 
-## Архитектура
+> **Note:** The imbalanced class distribution (85% on-time) affects macro F1. The 89% adjacent accuracy shows the model rarely makes severe misclassifications.
 
-```
-┌─────────┐     ┌──────────────┐     ┌──────────┐
-│   UI    │────▶│   ML API     │────▶│ Postgres │
-│Streamlit│     │   FastAPI    │     │          │
-└─────────┘     └──────┬───────┘     └────▲─────┘
-                       │                  │
-                       ▼                  │
-                ┌──────────────┐          │
-                │    Kafka     │          │
-                └──────┬───────┘          │
-                       │                  │
-                       ▼                  │
-                ┌──────────────┐          │
-                │  ML Worker   │──────────┘
-                └──────────────┘
+## 🚀 Quick Start
 
-┌──────────┐     ┌──────────┐
-│ Airflow  │────▶│ Postgres │◀────┌─────────┐
-│   ETL    │     │          │     │ Grafana │
-└──────────┘     └──────────┘     └─────────┘
-```
+### Prerequisites
+- Docker & Docker Compose v2
+- 4GB+ available RAM
 
-## Технический стек
-
-| Компонент | Технология | Версия |
-|-----------|------------|--------|
-| ML Framework | LightGBM | 4.3.0 |
-| API | FastAPI + Uvicorn | 0.109.0 |
-| База данных | PostgreSQL | 15-alpine |
-| Брокер | Apache Kafka (KRaft) | 3.7.0 |
-| ETL | Apache Airflow | 2.8.1 |
-| UI | Streamlit | 1.31.0 |
-| Мониторинг | Grafana | 10.2.3 |
-| Контейнеризация | Docker Compose | v2 |
-| Python | 3.11 | slim |
-
-## Сервисы
-
-| Сервис | Порт | Описание |
-|--------|------|----------|
-| UI (Streamlit) | 8501 | Веб-интерфейс для предсказаний |
-| ML API (FastAPI) | 8000 | REST API с OpenAPI документацией |
-| Airflow | 8080 | Оркестрация DAG (admin/admin) |
-| Grafana | 3000 | Дашборды мониторинга (admin/admin) |
-| Postgres | 5432 | База данных |
-| Kafka | 9092 | Брокер сообщений |
-
-## База данных (PostgreSQL)
-
-| Таблица | Назначение |
-|---------|------------|
-| prediction_request | Входные параметры запросов |
-| prediction_result | Результаты предсказаний с вероятностями |
-| weather_hourly | Кэш погодных данных по аэропортам |
-| metrics_daily | Агрегированные метрики по дням |
-
-## ETL (Airflow DAGs)
-
-| DAG | Расписание | Назначение |
-|-----|------------|------------|
-| daily_metrics | 0 1 * * * | Агрегация prediction_result → metrics_daily |
-| weather_warmup | 0 */6 * * * | Прогрев кэша погоды для 15 хабов на 72ч вперёд |
-
-## Быстрый старт
+### Launch
 
 ```bash
+git clone https://github.com/yourusername/flight-delay-predictor.git
+cd flight-delay-predictor
 docker compose up -d --build
 ```
 
-Подождите ~2 минуты для запуска всех сервисов:
+Wait ~2 minutes for all services to initialize.
 
-- UI: http://localhost:8501
-- API Docs: http://localhost:8000/docs
-- Airflow: http://localhost:8080
-- Grafana: http://localhost:3000
+### Access Points
 
-## API
+| Service | URL | Credentials |
+|---------|-----|-------------|
+| **Web UI** | http://localhost:8501 | — |
+| **API Docs** | http://localhost:8000/docs | — |
+| **Airflow** | http://localhost:8080 | admin / admin |
+| **Grafana** | http://localhost:3000 | admin / admin |
 
-| Метод | Endpoint | Описание |
-|-------|----------|----------|
-| POST | `/predict` | Синхронный прогноз (~400ms) |
-| POST | `/predict_async` | Асинхронный прогноз через Kafka |
-| GET | `/predictions?limit=N` | История предсказаний |
-| GET | `/healthz` | Проверка здоровья |
+## 📡 API Reference
 
-### Пример запроса
+### Endpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/predict` | Synchronous prediction (~400ms) |
+| `POST` | `/predict_async` | Async prediction via Kafka |
+| `GET` | `/predictions?limit=N` | Prediction history |
+| `GET` | `/healthz` | Health check |
+
+### Example Request
 
 ```bash
 curl -X POST http://localhost:8000/predict \
   -H "Content-Type: application/json" \
   -d '{
     "origin": "ATL",
-    "dest": "LAX", 
+    "dest": "LAX",
     "carrier": "DL",
     "dep_dt": "2025-01-15T08:00:00",
     "arr_dt": "2025-01-15T12:00:00",
@@ -182,7 +152,7 @@ curl -X POST http://localhost:8000/predict \
   }'
 ```
 
-### Пример ответа
+### Example Response
 
 ```json
 {
@@ -199,16 +169,61 @@ curl -X POST http://localhost:8000/predict \
 }
 ```
 
-## Выполненные требования
+## 🔄 ETL Pipelines
 
-### Базовые (6/6)
-- ML-сервис (FastAPI инференс)
-- База данных (PostgreSQL)
-- Шедулер с ETL (Airflow DAG-и)
-- Брокер сообщений (Kafka)
-- Простой UI (Streamlit)
-- Мониторинг (Grafana)
+| DAG | Schedule | Purpose |
+|-----|----------|---------|
+| `daily_metrics` | Daily at 1 AM | Aggregate predictions into daily metrics |
+| `weather_warmup` | Every 6 hours | Pre-cache weather forecasts for major hubs |
 
-### Повышенной сложности (2/5)
-- (4) Сервис инференса в связке с брокером сообщений
-- (5) Использование БД с ETL/оркестратором
+## 🗄️ Database Schema
+
+| Table | Purpose |
+|-------|---------|
+| `prediction_request` | Input parameters for each prediction |
+| `prediction_result` | Model outputs with probabilities and latency |
+| `weather_hourly` | Cached weather data by airport |
+| `metrics_daily` | Aggregated daily statistics for monitoring |
+
+## 🛠️ Tech Stack
+
+| Layer | Technology | Version |
+|-------|------------|---------|
+| ML Framework | LightGBM | 4.3.0 |
+| API Framework | FastAPI + Uvicorn | 0.109.0 |
+| Database | PostgreSQL | 15 (Alpine) |
+| Message Broker | Apache Kafka | 3.7.0 (KRaft) |
+| Orchestration | Apache Airflow | 2.8.1 |
+| UI Framework | Streamlit | 1.31.0 |
+| Monitoring | Grafana | 10.2.3 |
+| Containerization | Docker Compose | v2 |
+| Runtime | Python | 3.11 |
+
+## 📁 Project Structure
+
+```
+flight_delay_predictor/
+├── docker-compose.yml          # Container orchestration
+├── models/
+│   ├── flight_delay_model.txt  # Trained LightGBM model
+│   ├── artifacts.pkl           # Feature encoders & metadata
+│   └── feature_importance.csv  # Feature rankings
+├── notebooks/
+│   └── main.ipynb              # Training & analysis notebook
+├── services/
+│   ├── ml_api/                 # FastAPI prediction service
+│   ├── ml_worker/              # Kafka consumer worker
+│   ├── ui/                     # Streamlit web interface
+│   └── airflow/dags/           # ETL pipeline definitions
+└── infra/
+    ├── postgres/init/          # Database schema
+    └── grafana/provisioning/   # Dashboard configurations
+```
+
+## 📈 Future Improvements
+
+- [ ] Model retraining pipeline with MLflow tracking
+- [ ] A/B testing framework for model versions
+- [ ] Real-time flight status integration
+- [ ] Push notifications for delay alerts
+- [ ] Kubernetes deployment manifests
